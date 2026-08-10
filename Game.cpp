@@ -2,7 +2,6 @@
 #include "Utils.h"
 #include <iostream>
 #include <chrono>
-#include <thread>
 #include <cctype>
 #include <algorithm>
 #include <iomanip>
@@ -10,12 +9,24 @@
 
 #ifdef _WIN32
 #include <conio.h>
+#include <windows.h>
+#else
+#include <unistd.h>
 #endif
+
+static void sleep_ms(int ms) {
+#ifdef _WIN32
+    Sleep(ms);
+#else
+    usleep(ms * 1000);
+#endif
+}
 
 Game::Game(int w, int h, int delay) :
     WIDTH(w), HEIGHT(h), DELAY_MS(delay),
-    dir(RIGHT), running(false), paused(false), game_over(false),
-    score(0), lastBombScore(0), bombActive(false),
+    dir(RIGHT), dir2(RIGHT), running(false), paused(false), game_over(false),
+    score(0), score2(0), lastBombScore(0), lastBombScore2(0), bombActive(false),
+    p1_lost(false), p2_lost(false),
     rng(std::chrono::steady_clock::now().time_since_epoch().count()),
     wx(1, w-2), hy(1, h-2),
     leaderboard("leaderboard.json")
@@ -28,12 +39,24 @@ Game::Game(int w, int h, int delay) :
 
 void Game::init() {
     body.clear();
-    body.push_back({WIDTH/2, HEIGHT/2});
-    body.push_back({WIDTH/2 - 1, HEIGHT/2});
-    body.push_back({WIDTH/2 - 2, HEIGHT/2});
+    body.push_back({WIDTH/2, HEIGHT/3});
+    body.push_back({WIDTH/2 - 1, HEIGHT/3});
+    body.push_back({WIDTH/2 - 2, HEIGHT/3});
     dir = RIGHT;
     score = 0;
     lastBombScore = 0;
+
+    body2.clear();
+    body2.push_back({WIDTH/2, 2 * HEIGHT/3});
+    body2.push_back({WIDTH/2 - 1, 2 * HEIGHT/3});
+    body2.push_back({WIDTH/2 - 2, 2 * HEIGHT/3});
+    dir2 = RIGHT;
+    score2 = 0;
+    lastBombScore2 = 0;
+
+    p1_lost = false;
+    p2_lost = false;
+
     bombActive = false;
     game_over = false;
     paused = false;
@@ -55,6 +78,7 @@ void Game::generateBomb() {
 
 bool Game::isOnSnake(const Point& p) const {
     for (auto &s : body) if (s == p) return true;
+    for (auto &s : body2) if (s == p) return true;
     return false;
 }
 
@@ -92,10 +116,10 @@ void Game::processInput() {
 
     char ch = std::tolower((char)c);
     switch (ch) {
-        case 'w': if (dir != DOWN) dir = UP; break;
-        case 's': if (dir != UP) dir = DOWN; break;
-        case 'a': if (dir != RIGHT) dir = LEFT; break;
-        case 'd': if (dir != LEFT) dir = RIGHT; break;
+        case 'w': if (dir2 != DOWN) dir2 = UP; break;
+        case 's': if (dir2 != UP) dir2 = DOWN; break;
+        case 'a': if (dir2 != RIGHT) dir2 = LEFT; break;
+        case 'd': if (dir2 != LEFT) dir2 = RIGHT; break;
         case 'p': paused = !paused; break;
         case 'q': running = false; break;
         default: break;
@@ -105,63 +129,134 @@ void Game::processInput() {
 void Game::move() {
     if (game_over || paused) return;
 
-    Point head = body.front();
-    Point newHead = head;
+    Point head1 = body.front();
+    Point newHead1 = head1;
     switch (dir) {
-        case UP: newHead.y--; break;
-        case DOWN: newHead.y++; break;
-        case LEFT: newHead.x--; break;
-        case RIGHT: newHead.x++; break;
+        case UP: newHead1.y--; break;
+        case DOWN: newHead1.y++; break;
+        case LEFT: newHead1.x--; break;
+        case RIGHT: newHead1.x++; break;
     }
 
-    if (newHead.x <= 0 || newHead.x >= WIDTH-1 || newHead.y <= 0 || newHead.y >= HEIGHT-1) {
+    Point head2 = body2.front();
+    Point newHead2 = head2;
+    switch (dir2) {
+        case UP: newHead2.y--; break;
+        case DOWN: newHead2.y++; break;
+        case LEFT: newHead2.x--; break;
+        case RIGHT: newHead2.x++; break;
+    }
+
+    // Check collision for Player 1
+    if (newHead1.x <= 0 || newHead1.x >= WIDTH-1 || newHead1.y <= 0 || newHead1.y >= HEIGHT-1) {
+        p1_lost = true;
+    }
+    for (const auto &seg : body) {
+        if (seg == newHead1) {
+            p1_lost = true;
+        }
+    }
+    for (const auto &seg : body2) {
+        if (seg == newHead1) {
+            p1_lost = true;
+        }
+    }
+
+    // Check collision for Player 2
+    if (newHead2.x <= 0 || newHead2.x >= WIDTH-1 || newHead2.y <= 0 || newHead2.y >= HEIGHT-1) {
+        p2_lost = true;
+    }
+    for (const auto &seg : body2) {
+        if (seg == newHead2) {
+            p2_lost = true;
+        }
+    }
+    for (const auto &seg : body) {
+        if (seg == newHead2) {
+            p2_lost = true;
+        }
+    }
+
+    // Check head-on collision
+    if (newHead1 == newHead2) {
+        p1_lost = true;
+        p2_lost = true;
+    }
+
+    if (p1_lost || p2_lost) {
         game_over = true;
         return;
     }
 
-    for (const auto &seg : body) {
-        if (seg == newHead) {
-            game_over = true;
-            return;
-        }
-    }
+    // Capture initial state for eating/bombs
+    bool p1_eat = (newHead1 == apple);
+    bool p2_eat = (newHead2 == apple);
+    bool p1_bomb = (bombActive && newHead1 == bomb);
+    bool p2_bomb = (bombActive && newHead2 == bomb);
 
-    body.push_front(newHead);
-
-    if (newHead == apple) {
+    // Move Player 1
+    body.push_front(newHead1);
+    if (p1_eat) {
         score += 10;
         std::cout << "\a" << std::flush;
-
         if (score - lastBombScore >= 20) {
             generateBomb();
             lastBombScore = score;
         }
         generateApple();
-    } 
-    else if (bombActive && newHead == bomb) {
+    } else if (p1_bomb) {
         score -= 10;
         if (score < 0) {
+            p1_lost = true;
             game_over = true;
             return;
         }
         int segmentsToRemove = std::min(2, (int)body.size() - 1);
-        for (int i = 0; i < segmentsToRemove; ++i)
+        for (int i = 0; i < segmentsToRemove; ++i) {
             if (body.size() > 1) body.pop_back();
+        }
         bombActive = false;
         std::cout << "\a" << std::flush;
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        sleep_ms(100);
         std::cout << "\a" << std::flush;
-        return;
-    }
-    else {
+    } else {
         body.pop_back();
+    }
+
+    // Move Player 2
+    body2.push_front(newHead2);
+    if (p2_eat) {
+        score2 += 10;
+        std::cout << "\a" << std::flush;
+        if (score2 - lastBombScore2 >= 20) {
+            generateBomb();
+            lastBombScore2 = score2;
+        }
+        generateApple();
+    } else if (p2_bomb) {
+        score2 -= 10;
+        if (score2 < 0) {
+            p2_lost = true;
+            game_over = true;
+            return;
+        }
+        int segmentsToRemove = std::min(2, (int)body2.size() - 1);
+        for (int i = 0; i < segmentsToRemove; ++i) {
+            if (body2.size() > 1) body2.pop_back();
+        }
+        bombActive = false;
+        std::cout << "\a" << std::flush;
+        sleep_ms(100);
+        std::cout << "\a" << std::flush;
+    } else {
+        body2.pop_back();
     }
 }
 
 void Game::draw() {
     setCursorPosition(0,0);
     std::cout << "\n  " << headEmoji << " TERMINAL SNAKE  " << headEmoji << "\n";
-    std::cout << "  Score: " << score << (paused ? "  [PAUSED]" : "") << "    \n\n";
+    std::cout << "  Score P1: " << score << "  |  Score P2: " << score2 << (paused ? "  [PAUSED]" : "") << "    \n\n";
 
     for (int y=0;y<HEIGHT;y++) {
         std::cout << "  ";
@@ -170,6 +265,8 @@ void Game::draw() {
             if (x==0 || x==WIDTH-1 || y==0 || y==HEIGHT-1) {
                 std::cout << "⬛";
             } else if (p == body.front()) {
+                std::cout << headEmoji;
+            } else if (p == body2.front()) {
                 std::cout << headEmoji;
             } else if (isOnSnake(p)) {
                 std::cout << bodyEmoji;
@@ -184,7 +281,7 @@ void Game::draw() {
         std::cout << "\n";
     }
 
-    std::cout << "\n  Controls: W/A/S/D | P=Pause | Q=Quit\n";
+    std::cout << "\n  Controls: P1 = Arrows, P2 = WASD | P=Pause | Q=Quit\n";
     std::cout << "  💣 Bomb appears every 20 points! Avoid it!\n\n";
 }
 
@@ -194,7 +291,14 @@ void Game::gameOver() {
 
     clearScreen();
     std::cout << "\n\n  💀 GAME OVER! 💀\n";
-    std::cout << "  Final Score: " << score << "\n\n";
+    if (p1_lost && p2_lost) {
+        std::cout << "  Both players lost!\n";
+    } else if (p1_lost) {
+        std::cout << "  Player 1 lost!\n";
+    } else if (p2_lost) {
+        std::cout << "  Player 2 lost!\n";
+    }
+    std::cout << "  Final Scores - P1: " << score << " | P2: " << score2 << "\n\n";
 
     std::string name = promptLine("  Enter your name: ");
     if (name.empty()) name = "Anonymous";
@@ -226,11 +330,12 @@ void Game::gameOver() {
         name = "DAIICT-" + program + "-" + name;
     }
 
+    int final_score = std::max(score, score2);
     Leaderboard overall("leaderboard_overall.json");
-    overall.add(name, score);
+    overall.add(name, final_score);
     if (isDAIICT) {
         Leaderboard daiict("leaderboard_daiict.json");
-        daiict.add(name, score);
+        daiict.add(name, final_score);
     }
 
     // 🏆 STUNNING LEADERBOARD DISPLAY
@@ -273,7 +378,7 @@ void Game::gameOver() {
 
     if (!restart.empty() && (restart[0]=='y'||restart[0]=='Y')) {
         std::cout << "\n  Restarting...\n";
-        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        sleep_ms(1000);
         clearScreen();
         enableRawMode(); hideCursor();
         init(); running = true; game_over = false;
@@ -281,12 +386,12 @@ void Game::gameOver() {
             processInput();
             if (!paused) move();
             draw();
-            std::this_thread::sleep_for(std::chrono::milliseconds(DELAY_MS));
+            sleep_ms(DELAY_MS);
         }
         disableRawMode(); showCursor(); gameOver();
     } else {
         std::cout << "\n  Thanks for playing! 👋\n";
-        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        sleep_ms(1500);
     }
 }
 
@@ -309,6 +414,6 @@ void Game::run() {
 
     enableRawMode(); hideCursor(); init(); running=true; clearScreen(); draw();
     while(running && !game_over){ processInput(); if(!paused) move(); draw();
-        std::this_thread::sleep_for(std::chrono::milliseconds(DELAY_MS)); }
+        sleep_ms(DELAY_MS); }
     disableRawMode(); showCursor(); gameOver();
 }
