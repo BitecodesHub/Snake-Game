@@ -33,15 +33,21 @@ private:
     int WIDTH, HEIGHT;
     int DELAY_MS;
     std::deque<Point> body;
+    std::deque<Point> body2;
     Direction dir;
+    Direction dir2;
     Point apple;
     Point bomb;
     bool running;
     bool paused;
     bool game_over;
     int score;
+    int score2;
     int lastBombScore;  // Track when last bomb appeared
+    int lastBombScore2;
     bool bombActive;    // Whether bomb is currently on board
+    bool p1_lost;
+    bool p2_lost;
 
     // Random number generation
     std::mt19937 rng;
