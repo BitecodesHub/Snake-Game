@@ -10,12 +10,23 @@
 
 #ifdef _WIN32
 #include <conio.h>
+#include <windows.h>
+#else
+#include <unistd.h>
 #endif
+
+static void sleep_ms(int ms) {
+#ifdef _WIN32
+    Sleep(ms);
+#else
+    usleep(ms * 1000);
+#endif
+}
 
 Game::Game(int w, int h, int delay) :
     WIDTH(w), HEIGHT(h), DELAY_MS(delay),
-    dir(RIGHT), running(false), paused(false), game_over(false),
-    score(0), lastBombScore(0), bombActive(false),
+    running(false), paused(false), game_over(false),
+    bombActive(false),
     rng(std::chrono::steady_clock::now().time_since_epoch().count()),
     wx(1, w-2), hy(1, h-2),
     leaderboard("leaderboard.json")
@@ -27,13 +38,17 @@ Game::Game(int w, int h, int delay) :
 }
 
 void Game::init() {
-    body.clear();
-    body.push_back({WIDTH/2, HEIGHT/2});
-    body.push_back({WIDTH/2 - 1, HEIGHT/2});
-    body.push_back({WIDTH/2 - 2, HEIGHT/2});
-    dir = RIGHT;
-    score = 0;
-    lastBombScore = 0;
+    snakes.clear();
+    PlayerSnake p1;
+    p1.body.push_back({WIDTH/2, HEIGHT/2});
+    p1.body.push_back({WIDTH/2 - 1, HEIGHT/2});
+    p1.body.push_back({WIDTH/2 - 2, HEIGHT/2});
+    p1.dir = RIGHT;
+    p1.score = 0;
+    p1.lastBombScore = 0;
+    p1.lost = false;
+    snakes.push_back(p1);
+
     bombActive = false;
     game_over = false;
     paused = false;
@@ -54,7 +69,11 @@ void Game::generateBomb() {
 }
 
 bool Game::isOnSnake(const Point& p) const {
-    for (auto &s : body) if (s == p) return true;
+    for (const auto &snake : snakes) {
+        for (const auto &s : snake.body) {
+            if (s == p) return true;
+        }
+    }
     return false;
 }
 
@@ -63,15 +82,17 @@ void Game::processInput() {
     int c = getch_nonblock();
     if (c == -1) return;
 
+    if (snakes.empty()) return;
+
     if (c == 27) {
         int c1 = getch_nonblock();
         int c2 = getch_nonblock();
         if (c1 == '[') {
             switch (c2) {
-                case 'A': if (dir != DOWN) dir = UP; break;
-                case 'B': if (dir != UP) dir = DOWN; break;
-                case 'C': if (dir != LEFT) dir = RIGHT; break;
-                case 'D': if (dir != RIGHT) dir = LEFT; break;
+                case 'A': if (snakes[0].dir != DOWN) snakes[0].dir = UP; break;
+                case 'B': if (snakes[0].dir != UP) snakes[0].dir = DOWN; break;
+                case 'C': if (snakes[0].dir != LEFT) snakes[0].dir = RIGHT; break;
+                case 'D': if (snakes[0].dir != RIGHT) snakes[0].dir = LEFT; break;
             }
         }
         return;
@@ -81,10 +102,10 @@ void Game::processInput() {
     if (c == 0 || c == 224) {
         int c2 = _getch();
         switch (c2) {
-            case 72: if (dir != DOWN) dir = UP; break;
-            case 80: if (dir != UP) dir = DOWN; break;
-            case 75: if (dir != RIGHT) dir = LEFT; break;
-            case 77: if (dir != LEFT) dir = RIGHT; break;
+            case 72: if (snakes[0].dir != DOWN) snakes[0].dir = UP; break;
+            case 80: if (snakes[0].dir != UP) snakes[0].dir = DOWN; break;
+            case 75: if (snakes[0].dir != RIGHT) snakes[0].dir = LEFT; break;
+            case 77: if (snakes[0].dir != LEFT) snakes[0].dir = RIGHT; break;
         }
         return;
     }
@@ -92,10 +113,10 @@ void Game::processInput() {
 
     char ch = std::tolower((char)c);
     switch (ch) {
-        case 'w': if (dir != DOWN) dir = UP; break;
-        case 's': if (dir != UP) dir = DOWN; break;
-        case 'a': if (dir != RIGHT) dir = LEFT; break;
-        case 'd': if (dir != LEFT) dir = RIGHT; break;
+        case 'w': if (snakes[0].dir != DOWN) snakes[0].dir = UP; break;
+        case 's': if (snakes[0].dir != UP) snakes[0].dir = DOWN; break;
+        case 'a': if (snakes[0].dir != RIGHT) snakes[0].dir = LEFT; break;
+        case 'd': if (snakes[0].dir != LEFT) snakes[0].dir = RIGHT; break;
         case 'p': paused = !paused; break;
         case 'q': running = false; break;
         default: break;
@@ -105,63 +126,118 @@ void Game::processInput() {
 void Game::move() {
     if (game_over || paused) return;
 
-    Point head = body.front();
-    Point newHead = head;
-    switch (dir) {
-        case UP: newHead.y--; break;
-        case DOWN: newHead.y++; break;
-        case LEFT: newHead.x--; break;
-        case RIGHT: newHead.x++; break;
+    std::vector<Point> newHeads(snakes.size());
+    for (size_t i = 0; i < snakes.size(); ++i) {
+        Point head = snakes[i].body.front();
+        Point newHead = head;
+        switch (snakes[i].dir) {
+            case UP: newHead.y--; break;
+            case DOWN: newHead.y++; break;
+            case LEFT: newHead.x--; break;
+            case RIGHT: newHead.x++; break;
+        }
+        newHeads[i] = newHead;
     }
 
-    if (newHead.x <= 0 || newHead.x >= WIDTH-1 || newHead.y <= 0 || newHead.y >= HEIGHT-1) {
+    // Collision checks
+    for (size_t i = 0; i < snakes.size(); ++i) {
+        auto& s = snakes[i];
+        Point nh = newHeads[i];
+
+        // Wall collision
+        if (nh.x <= 0 || nh.x >= WIDTH-1 || nh.y <= 0 || nh.y >= HEIGHT-1) {
+            s.lost = true;
+        }
+
+        // Collision with other snakes or self
+        for (size_t j = 0; j < snakes.size(); ++j) {
+            for (const auto &seg : snakes[j].body) {
+                if (seg == nh) {
+                    s.lost = true;
+                }
+            }
+        }
+
+        // Head-on collision with other snakes
+        for (size_t j = 0; j < snakes.size(); ++j) {
+            if (i != j && nh == newHeads[j]) {
+                s.lost = true;
+            }
+        }
+    }
+
+    // Check if anyone lost
+    bool any_lost = false;
+    for (const auto& s : snakes) {
+        if (s.lost) {
+            any_lost = true;
+        }
+    }
+
+    if (any_lost) {
         game_over = true;
         return;
     }
 
-    for (const auto &seg : body) {
-        if (seg == newHead) {
-            game_over = true;
-            return;
-        }
+    // Capture initial state for eating/bombs
+    std::vector<bool> eats(snakes.size(), false);
+    std::vector<bool> bombs(snakes.size(), false);
+    for (size_t i = 0; i < snakes.size(); ++i) {
+        eats[i] = (newHeads[i] == apple);
+        bombs[i] = (bombActive && newHeads[i] == bomb);
     }
 
-    body.push_front(newHead);
+    // Move snakes
+    for (size_t i = 0; i < snakes.size(); ++i) {
+        auto& s = snakes[i];
+        Point nh = newHeads[i];
+        s.body.push_front(nh);
 
-    if (newHead == apple) {
-        score += 10;
-        std::cout << "\a" << std::flush;
+        if (eats[i]) {
+            s.score += 10;
+            std::cout << "\a" << std::flush;
 
-        if (score - lastBombScore >= 20) {
-            generateBomb();
-            lastBombScore = score;
+            if (s.score - s.lastBombScore >= 20) {
+                generateBomb();
+                s.lastBombScore = s.score;
+            }
+            generateApple();
+        } 
+        else if (bombs[i]) {
+            s.score -= 10;
+            if (s.score < 0) {
+                s.lost = true;
+                game_over = true;
+                return;
+            }
+            int segmentsToRemove = std::min(2, (int)s.body.size() - 1);
+            for (int j = 0; j < segmentsToRemove; ++j) {
+                if (s.body.size() > 1) s.body.pop_back();
+            }
+            bombActive = false;
+            std::cout << "\a" << std::flush;
+            sleep_ms(100);
+            std::cout << "\a" << std::flush;
         }
-        generateApple();
-    } 
-    else if (bombActive && newHead == bomb) {
-        score -= 10;
-        if (score < 0) {
-            game_over = true;
-            return;
+        else {
+            s.body.pop_back();
         }
-        int segmentsToRemove = std::min(2, (int)body.size() - 1);
-        for (int i = 0; i < segmentsToRemove; ++i)
-            if (body.size() > 1) body.pop_back();
-        bombActive = false;
-        std::cout << "\a" << std::flush;
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        std::cout << "\a" << std::flush;
-        return;
-    }
-    else {
-        body.pop_back();
     }
 }
 
 void Game::draw() {
     setCursorPosition(0,0);
     std::cout << "\n  " << headEmoji << " TERMINAL SNAKE  " << headEmoji << "\n";
-    std::cout << "  Score: " << score << (paused ? "  [PAUSED]" : "") << "    \n\n";
+    std::cout << "  ";
+    for (size_t i = 0; i < snakes.size(); ++i) {
+        if (snakes.size() > 1) {
+            std::cout << "Score P" << (i+1) << ": " << snakes[i].score << "  ";
+        } else {
+            std::cout << "Score: " << snakes[i].score << "  ";
+        }
+        if (i < snakes.size() - 1) std::cout << "|  ";
+    }
+    std::cout << (paused ? "  [PAUSED]" : "") << "    \n\n";
 
     for (int y=0;y<HEIGHT;y++) {
         std::cout << "  ";
@@ -169,22 +245,35 @@ void Game::draw() {
             Point p{x,y};
             if (x==0 || x==WIDTH-1 || y==0 || y==HEIGHT-1) {
                 std::cout << "⬛";
-            } else if (p == body.front()) {
-                std::cout << headEmoji;
-            } else if (isOnSnake(p)) {
-                std::cout << bodyEmoji;
-            } else if (p == apple) {
-                std::cout << appleEmoji;
-            } else if (bombActive && p == bomb) {
-                std::cout << bombEmoji;
             } else {
-                std::cout << "　";
+                bool isHead = false;
+                for (const auto& s : snakes) {
+                    if (!s.body.empty() && p == s.body.front()) {
+                        isHead = true;
+                        break;
+                    }
+                }
+                if (isHead) {
+                    std::cout << headEmoji;
+                } else if (isOnSnake(p)) {
+                    std::cout << bodyEmoji;
+                } else if (p == apple) {
+                    std::cout << appleEmoji;
+                } else if (bombActive && p == bomb) {
+                    std::cout << bombEmoji;
+                } else {
+                    std::cout << "　";
+                }
             }
         }
         std::cout << "\n";
     }
 
-    std::cout << "\n  Controls: W/A/S/D | P=Pause | Q=Quit\n";
+    if (snakes.size() > 1) {
+        std::cout << "\n  Controls: P1 = Arrows, P2 = WASD | P=Pause | Q=Quit\n";
+    } else {
+        std::cout << "\n  Controls: W/A/S/D or Arrows | P=Pause | Q=Quit\n";
+    }
     std::cout << "  💣 Bomb appears every 20 points! Avoid it!\n\n";
 }
 
@@ -194,7 +283,20 @@ void Game::gameOver() {
 
     clearScreen();
     std::cout << "\n\n  💀 GAME OVER! 💀\n";
-    std::cout << "  Final Score: " << score << "\n\n";
+    if (snakes.size() > 1) {
+        if (snakes[0].lost && snakes[1].lost) {
+            std::cout << "  Both players lost!\n";
+        } else if (snakes[0].lost) {
+            std::cout << "  Player 1 lost!\n";
+        } else if (snakes[1].lost) {
+            std::cout << "  Player 2 lost!\n";
+        }
+        std::cout << "  Final Scores - P1: " << snakes[0].score << " | P2: " << snakes[1].score << "\n\n";
+    } else {
+        if (!snakes.empty()) {
+            std::cout << "  Final Score: " << snakes[0].score << "\n\n";
+        }
+    }
 
     std::string name = promptLine("  Enter your name: ");
     if (name.empty()) name = "Anonymous";
@@ -226,11 +328,19 @@ void Game::gameOver() {
         name = "DAIICT-" + program + "-" + name;
     }
 
+    int final_score = 0;
+    if (!snakes.empty()) {
+        final_score = snakes[0].score;
+        if (snakes.size() > 1) {
+            final_score = std::max(snakes[0].score, snakes[1].score);
+        }
+    }
+
     Leaderboard overall("leaderboard_overall.json");
-    overall.add(name, score);
+    overall.add(name, final_score);
     if (isDAIICT) {
         Leaderboard daiict("leaderboard_daiict.json");
-        daiict.add(name, score);
+        daiict.add(name, final_score);
     }
 
     // 🏆 STUNNING LEADERBOARD DISPLAY
@@ -273,7 +383,7 @@ void Game::gameOver() {
 
     if (!restart.empty() && (restart[0]=='y'||restart[0]=='Y')) {
         std::cout << "\n  Restarting...\n";
-        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        sleep_ms(1000);
         clearScreen();
         enableRawMode(); hideCursor();
         init(); running = true; game_over = false;
@@ -281,12 +391,12 @@ void Game::gameOver() {
             processInput();
             if (!paused) move();
             draw();
-            std::this_thread::sleep_for(std::chrono::milliseconds(DELAY_MS));
+            sleep_ms(DELAY_MS);
         }
         disableRawMode(); showCursor(); gameOver();
     } else {
         std::cout << "\n  Thanks for playing! 👋\n";
-        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        sleep_ms(1500);
     }
 }
 
@@ -309,6 +419,6 @@ void Game::run() {
 
     enableRawMode(); hideCursor(); init(); running=true; clearScreen(); draw();
     while(running && !game_over){ processInput(); if(!paused) move(); draw();
-        std::this_thread::sleep_for(std::chrono::milliseconds(DELAY_MS)); }
+        sleep_ms(DELAY_MS); }
     disableRawMode(); showCursor(); gameOver();
 }

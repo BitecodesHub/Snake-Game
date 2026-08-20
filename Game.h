@@ -2,6 +2,7 @@
 #include <deque>
 #include <random>
 #include <string>
+#include <vector>
 #include "Leaderboard.h"
 
 // Represents a point on the game grid
@@ -29,18 +30,24 @@ private:
     void processInput();
     void gameOver();
 
+    // Player Snake representation
+    struct PlayerSnake {
+        std::deque<Point> body;
+        Direction dir;
+        int score;
+        int lastBombScore;
+        bool lost;
+    };
+
     // Game state
     int WIDTH, HEIGHT;
     int DELAY_MS;
-    std::deque<Point> body;
-    Direction dir;
+    std::vector<PlayerSnake> snakes;
     Point apple;
     Point bomb;
     bool running;
     bool paused;
     bool game_over;
-    int score;
-    int lastBombScore;  // Track when last bomb appeared
     bool bombActive;    // Whether bomb is currently on board
 
     // Random number generation
