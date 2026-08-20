@@ -39,15 +39,28 @@ Game::Game(int w, int h, int delay) :
 
 void Game::init() {
     snakes.clear();
+    
+    // Player 1
     PlayerSnake p1;
-    p1.body.push_back({WIDTH/2, HEIGHT/2});
-    p1.body.push_back({WIDTH/2 - 1, HEIGHT/2});
-    p1.body.push_back({WIDTH/2 - 2, HEIGHT/2});
+    p1.body.push_back({WIDTH/2, HEIGHT/3});
+    p1.body.push_back({WIDTH/2 - 1, HEIGHT/3});
+    p1.body.push_back({WIDTH/2 - 2, HEIGHT/3});
     p1.dir = RIGHT;
     p1.score = 0;
     p1.lastBombScore = 0;
     p1.lost = false;
     snakes.push_back(p1);
+
+    // Player 2
+    PlayerSnake p2;
+    p2.body.push_back({WIDTH/2, 2 * HEIGHT/3});
+    p2.body.push_back({WIDTH/2 - 1, 2 * HEIGHT/3});
+    p2.body.push_back({WIDTH/2 - 2, 2 * HEIGHT/3});
+    p2.dir = RIGHT;
+    p2.score = 0;
+    p2.lastBombScore = 0;
+    p2.lost = false;
+    snakes.push_back(p2);
 
     bombActive = false;
     game_over = false;
@@ -113,10 +126,34 @@ void Game::processInput() {
 
     char ch = std::tolower((char)c);
     switch (ch) {
-        case 'w': if (snakes[0].dir != DOWN) snakes[0].dir = UP; break;
-        case 's': if (snakes[0].dir != UP) snakes[0].dir = DOWN; break;
-        case 'a': if (snakes[0].dir != RIGHT) snakes[0].dir = LEFT; break;
-        case 'd': if (snakes[0].dir != LEFT) snakes[0].dir = RIGHT; break;
+        case 'w':
+            if (snakes.size() > 1) {
+                if (snakes[1].dir != DOWN) snakes[1].dir = UP;
+            } else {
+                if (snakes[0].dir != DOWN) snakes[0].dir = UP;
+            }
+            break;
+        case 's':
+            if (snakes.size() > 1) {
+                if (snakes[1].dir != UP) snakes[1].dir = DOWN;
+            } else {
+                if (snakes[0].dir != UP) snakes[0].dir = DOWN;
+            }
+            break;
+        case 'a':
+            if (snakes.size() > 1) {
+                if (snakes[1].dir != RIGHT) snakes[1].dir = LEFT;
+            } else {
+                if (snakes[0].dir != RIGHT) snakes[0].dir = LEFT;
+            }
+            break;
+        case 'd':
+            if (snakes.size() > 1) {
+                if (snakes[1].dir != LEFT) snakes[1].dir = RIGHT;
+            } else {
+                if (snakes[0].dir != LEFT) snakes[0].dir = RIGHT;
+            }
+            break;
         case 'p': paused = !paused; break;
         case 'q': running = false; break;
         default: break;
